@@ -4,5 +4,5 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 
-# trained model artifact - regenerate with `python train_model.py`
+# trained model artifact 
 models/*.joblib
