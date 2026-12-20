@@ -32,8 +32,6 @@ READ_CONDITIONS = [
     (300, 0.02, 0.005),
     (1000, 0.02, 0.005),
 ]
-# organisms to delete from the database one at a time; a mix of bacteria with
-# close relatives still present, and viruses with none
 LEAVE_ONE_OUT = [
     "Salmonella enterica",
     "Escherichia coli",
