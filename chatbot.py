@@ -83,7 +83,6 @@ def format_prediction(
     lines = [f"'{label_name}': {stats.length} bp, GC content {stats.gc_content}%"]
 
     if not references:
-        # no reference sequences to verify against: classifier output only
         pred = model.predict(seq, top_n=3)
         lines.append(f"Best match (unverified): {pred.label}  ({pred.confidence * 100:.1f}% confidence)")
         return "\n".join(lines + _classifier_lines(pred))
