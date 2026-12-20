@@ -87,8 +87,6 @@ if prompt := st.chat_input("Paste a DNA sequence or FASTA record..."):
         st.markdown(prompt)
 
     records = read_sequences_from_input(prompt)
-    # fenced as text: plain markdown would merge the reply's lines into one
-    # paragraph and drop the column alignment of the top-matches table
     reply_parts = [
         "```text\n" + format_prediction(label, seq, model, references, gene_annotations) + "\n```"
         for label, seq in records
