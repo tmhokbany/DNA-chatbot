@@ -2,8 +2,10 @@
 """Interactive command-line chatbot for DNA sequence identification.
 
 Paste a raw sequence, a FASTA block, or point it at a .fasta file, and the
-bot replies with basic sequence stats plus its top species predictions from
-the trained k-mer/RandomForest classifier.
+bot replies with basic sequence stats, which organism it came from, and
+where in that organism's reference the sequence lines up. The k-mer
+classifier shortlists candidates; alignment against the real reference
+sequences decides the answer.
 
 Usage:
     python chatbot.py [--model models/species_identifier.joblib]
@@ -14,7 +16,7 @@ import argparse
 import os
 import sys
 
-from dna_identifier.identify import CONFIRMED_IDENTITY, identify
+from dna_identifier.identify import identify
 from dna_identifier.model import Prediction, SequenceIdentifier
 from dna_identifier.reference_data import load_gene_annotations, load_reference_sequences
 from dna_identifier.sequence_utils import clean_sequence, is_valid_dna, parse_fasta, sequence_stats
@@ -90,7 +92,12 @@ def format_prediction(
     loc = result.location
 
     if result.status == "confirmed":
-        lines.append(f"Best match: {result.label}  (confirmed by alignment)")
+        why = (
+            "nothing else I know aligns to it at all"
+            if result.margin is None
+            else f"it beats the next-closest organism I know by {result.margin} points of identity"
+        )
+        lines.append(f"Best match: {result.label}  (confirmed by alignment — {why})")
     elif result.status == "ambiguous":
         lines.append(
             f"Best match: {result.label}  (ambiguous: this region is nearly identical "
@@ -98,9 +105,9 @@ def format_prediction(
         )
     elif result.status == "related":
         lines.append(
-            f"Closest match: {result.label}  (related, but below the {CONFIRMED_IDENTITY}% "
-            "identity needed to call it the same species/strain: either a relative "
-            "that isn't in my database, or a noisy/low-quality read)"
+            f"Closest match: {result.label}  (related — too close to other organisms "
+            "I know, or too low-identity, to call the species outright: it may be a "
+            "relative that isn't in my database, or a noisy/low-quality read)"
         )
     else:
         lines.append(

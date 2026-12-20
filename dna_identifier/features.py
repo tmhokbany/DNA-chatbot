@@ -59,7 +59,8 @@ class KmerFeaturizer(BaseEstimator, TransformerMixin):
             if len(encoded) < self.k:
                 continue
             windows = np.lib.stride_tricks.sliding_window_view(encoded, self.k)
-        
+            # Skip windows containing an ambiguous base rather than deleting the
+            # base, which would glue its neighbours into a k-mer that isn't real.
             windows = windows[(windows >= 0).all(axis=1)]
             if len(windows) == 0:
                 continue

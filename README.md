@@ -2,19 +2,21 @@
 
 A chatbot that reads a raw DNA sequence (or FASTA record) and predicts which
 organism it most likely came from, using a scikit-learn classifier trained
-on k-mer composition features — then aligns the sequence against that
-organism's reference genome to report *where* it matches. Available as both
-a terminal chatbot and a Streamlit web chat UI.
+on k-mer composition features. It then verifies that prediction by aligning
+the sequence against the actual reference sequences, and reports *where* it
+matches and how confident the match really is. Available as both a terminal
+chatbot and a Streamlit web chat UI.
 
 ```
-you> ATTGAACGCTGGCGGCAGGCCTAACACATGCAAGTCGAACGGTAACAGG...
-SeqBot: 'pasted sequence': 1467 bp, GC content 54.3%
-SeqBot: Best match: Escherichia coli  (91.0% confidence)
-SeqBot: Top matches:
-    Escherichia coli             91.0%
-    Salmonella enterica           6.0%
-    Klebsiella pneumoniae         2.0%
-SeqBot: Location: reference positions 1-1467 of 1467 bp (+ strand), 100.0% identity
+you> uucuaauuuacacaaacuuuaagaagauuuuaauugcacuuuuaacc...
+SeqBot: 'pasted sequence': 400 bp, GC content 38.0%
+Best match: MERS-CoV Saudi Arabia  (confirmed by alignment)
+Location: reference positions 22001-22400 of 30119 bp (+ strand), 100.0% identity over 100.0% of the query
+Falls within: spike glycoprotein S
+K-mer classifier top matches:
+    MERS-CoV Saudi Arabia         99.9%
+    Dengue virus 3                 0.0%
+    Dengue virus 1                 0.0%
 ```
 
 ## How does it work
@@ -27,24 +29,44 @@ SeqBot: Location: reference positions 1-1467 of 1467 bp (+ strand), 100.0% ident
    [`data/SOURCES.md`](data/SOURCES.md) for exact accessions and why
    viruses are represented differently (no 16S gene in an RNA virus).
 2. **Augmentation**: (`dna_identifier/augment.py`) — since there's only one
-   reference sequence per organism, each one is cut into hundreds of
-   randomized 250–500bp fragments (random start position, ~1%
-   point-mutation rate, random strand) to simulate real partial sequencing
-   reads and give the classifier enough examples per class to generalize
-   instead of memorize.
+   reference sequence per organism, each one is cut into many randomized
+   fragments to simulate real partial sequencing reads: 80–1500bp
+   (log-uniform), random start and strand, 0–3% substitutions and 0–1%
+   indels. The fragment count scales with reference length (~30x coverage),
+   so the 10–30kb viral genomes are sampled as densely as a 1.5kb 16S gene.
 3. **Features**: (`dna_identifier/features.py`) — every fragment is converted
-   into a normalized k-mer (default k=5, 1024 features) frequency vector.
-   K-mer composition is a standard, alignment-free way to fingerprint a DNA
-   sequence regardless of its length or read direction.
-4. **Model**: (`dna_identifier/model.py`) — a `RandomForestClassifier` maps
-   k-mer vectors to organism labels, wrapped in a scikit-learn `Pipeline` so
-   featurization and prediction travel together in one saved artifact.
-5. **Genome location**: (`dna_identifier/locate.py`) — once the classifier
-   picks an organism, the query is locally aligned (Biopython
-   `PairwiseAligner`, both strands) against *that organism's actual
-   reference sequence*. This is a real Smith-Waterman-style alignment, not
-   another model guess — it reports the matched start/end coordinates,
-   percent identity, and (for the viral genomes, via
+   into a normalized *canonical* 6-mer frequency vector (each k-mer merged
+   with its reverse complement, 2080 features), so a read gives the same
+   vector whichever strand it was sequenced from. K-mers spanning an
+   ambiguous base (N etc.) are skipped rather than spliced together.
+4. **Model**: (`dna_identifier/model.py`) — a multinomial
+   `LogisticRegression` on square-root k-mer frequencies, wrapped in a
+   scikit-learn `Pipeline` so featurization and prediction travel together
+   in one saved artifact.
+5. **Alignment verification + genome location**: (`dna_identifier/identify.py`,
+   `dna_identifier/locate.py`) — the classifier's top candidates, plus the
+   references sharing the most exact 11-mers with the query, are locally
+   aligned against the query (Biopython `PairwiseAligner`, both strands,
+   BLAST-style seed-and-extend so it stays fast on 30kb genomes). The
+   best alignment decides the answer:
+   - **confirmed**: ≥95% identity over ≥80% of the query, *and* ≥5 identity
+     points clear of the next-best reference
+   - **ambiguous**: matches well, but another reference is within 1 point
+     (short reads from conserved 16S regions can be identical across species)
+   - **related**: ≥90% identity over ≥50% of the query. The closest organism
+     known, but probably a different species/strain, or a noisy read
+   - **no reliable match**: anything weaker. No species name is claimed.
+
+   The deciding signal is the **margin** over the runner-up, not absolute
+   identity. Sequencing error drags a read's identity down whichever organism
+   it came from, so a fixed bar (even the standard 98.7% 16S species
+   threshold) rejects correct calls on noisy reads: it named the species on
+   only 24% of correctly-identified reads. Going by margin names it on 79%,
+   while *halving* false identifications of organisms missing from the
+   database.
+
+   It reports the matched start/end coordinates, percent identity (BLAST-style,
+   gaps counted), query coverage, and (for the viral genomes, via
    `data/gene_annotations.json`) which annotated gene/protein the match
    falls inside, e.g. "envelope protein E" or "spike glycoprotein S".
 6. **Chat interfaces**: `chatbot.py` (terminal) and `app.py` (Streamlit)
@@ -111,7 +133,8 @@ bundle a Python interpreter, it just drives whichever one is installed).
 python chatbot.py
 ```
 
-Paste raw bases, a full FASTA record, or a path to a `.fasta` file. Type
+Paste raw bases (DNA, or RNA with U, which is converted to T), a full FASTA
+record, or a path to a `.fasta` file. Type
 `help` for commands, `quit` to exit.
 
 ## Chat — web UI
@@ -130,8 +153,44 @@ chat app rather than a terminal.
 pytest
 ```
 
-12 tests covering feature extraction, sequence utilities, model
-training/save/load, and alignment correctness.
+22 tests covering feature extraction (including strand independence),
+sequence utilities, model training/save/load, alignment correctness, and the
+confirmed / ambiguous / related / no-match grading.
+
+## Accuracy
+
+```bash
+python benchmark.py
+```
+
+`benchmark.py` grades the whole pipeline the way a user actually hits it, on
+simulated reads drawn from anywhere in each reference with sequencing noise
+on top. (`train_model.py`'s held-out score only grades the classifier on
+fragments drawn the same way as its own training data, which flatters it.)
+
+| Read length | Noise | Correct organism | Location within 10bp | Species named outright |
+|---|---|---|---|---|
+| 100bp | 1% substitutions | 96.2% | 100% | 70% |
+| 300bp | 2% subs + 0.5% indels | 99.4% | 100% | 80% |
+| 1000bp | 2% subs + 0.5% indels | 100% | 100% | 85% |
+| full reference | none | 20/20 | 20/20 | 20/20 |
+
+"Species named outright" is the share graded **confirmed**; the rest are
+reported as "related" or "ambiguous" rather than guessed at.
+
+The original RandomForest model scored 53% / 89% / 92% on comparable reads,
+misclassified the full Dengue 2 and Dengue 4 genomes as Dengue 1, and gave
+under 50% confidence even on exact copies of its own references.
+
+With an organism *removed* from the database (simulating an unknown sample),
+**none** of its reads are reported as "confirmed". Removed bacteria come back
+as "related" to their nearest relative (~8% as "ambiguous", which names the
+relative but states it can't tell them apart), and removed viruses and random
+DNA come back as "no reliable match".
+
+Most remaining errors are short reads from E. coli / Salmonella /
+Klebsiella, whose 16S genes are ~97% identical. That's a known biological
+limit of 16S, not a model bug.
 
 ## Organisms this model knows
 
@@ -145,9 +204,12 @@ monocytogenes, Brucella melitensis.
 **Viruses** (complete genome): Dengue virus 1, Dengue virus 2, Dengue virus
 3, Dengue virus 4, MERS-CoV (Saudi Arabia).
 
-Anything else will get force-matched to whichever of these it resembles
-most. Note the confidence score, and treat low-confidence predictions as
-"unknown," not as a real identification.
+Anything else is reported as "related" (closest relative in the database) or
+"no reliable match", based on alignment identity, rather than being
+force-matched to one of these. The k-mer classifier's own probabilities are
+still shown, but they're relative to these 20 organisms only. A high
+classifier percentage on an unknown sequence means nothing, so go by the
+alignment verdict.
 
 ## Limitations
 
@@ -159,16 +221,12 @@ This is a learning/demo project, not a diagnostic or research tool:
 - The training fragments are all derived from a single sequence per
   organism, so accuracy numbers reflect augmented-fragment classification,
   not independent biological replicates.
-- The genome-location alignment is a real pairwise alignment, but it's only
-  run against the *predicted* organism's reference — if the classifier picks
-  the wrong organism, the reported location is meaningless for the actual
-  source sequence.
+- Alignment verification only compares against these 20 references. A
+  "related" verdict means "closest of the 20", not a real identification.
+- 16S rRNA can't always separate closely related species (e.g. E. coli vs
+  Salmonella vs Klebsiella, or Shigella vs E. coli), especially from short
+  reads. The bot flags these as "ambiguous" when it can tell.
 - For real species/strain identification from sequencing data, BLAST the
   sequence against NCBI's curated databases (see the companion
   [16S-rRNA-pipeline](https://github.com/tmhokbany/16S-rRNA-pipeline) repo
   for a full trim/assemble/cluster pipeline that hands off to BLAST).
-- E. coli, Salmonella and Klebsiella can't always be told apart from short reads.
-  Their 16S genes are about 97% identical, which is a limit of 16S itself rather 
-  than a model bug. The bot flags these as "ambiguous" when another reference matches equally well.   
-- Noisy reads are graded cautiously. With 2% noise, 300 bp reads usually
-  come back as "related" rather than "confirmed", even though the organism is right.

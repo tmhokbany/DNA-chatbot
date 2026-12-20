@@ -23,9 +23,9 @@ def mutate(seq: str, mutation_rate: float, rng: random.Random, indel_rate: float
     for base in seq:
         r = rng.random()
         if r < indel_rate / 2:
-            continue  
+            continue  # deletion
         if r < indel_rate:
-            out.append(rng.choice(_BASES))  
+            out.append(rng.choice(_BASES))  # insertion before this base
         if rng.random() < mutation_rate:
             out.append(rng.choice([b for b in _BASES if b != base]))
         else:

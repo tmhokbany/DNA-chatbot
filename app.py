@@ -20,8 +20,8 @@ GENE_ANNOTATIONS_PATH = "data/gene_annotations.json"
 st.set_page_config(page_title="SeqBot: A ML DNA Species Identifier")
 st.title("SeqBot")
 st.caption(
-    "Chat with a k-mer + RandomForest classifier trained on real NCBI reference "
-    "genomes, with alignment-based genome-location lookup."
+    "Chat with a k-mer classifier trained on real NCBI reference genomes, "
+    "with every answer verified by alignment against the reference sequences."
 )
 
 @st.cache_resource
@@ -58,9 +58,10 @@ with st.sidebar:
     st.divider()
     st.caption(
         "Demo model trained on one NCBI RefSeq reference per organism (a 16S "
-        "rRNA gene for bacteria, a complete genome for the Dengue serotypes), "
-        "augmented into many short training fragments. Location matches use a "
-        "real Biopython local alignment against that reference, not a guess. "
+        "rRNA gene for bacteria, a complete genome for the viruses), augmented "
+        "into many noisy read-length training fragments. The final answer and "
+        "location come from a real Biopython local alignment against the "
+        "reference sequences, not from the classifier's guess alone. "
         "Not a substitute for a real BLAST/NCBI search — see README for details."
     )
 
@@ -86,8 +87,10 @@ if prompt := st.chat_input("Paste a DNA sequence or FASTA record..."):
         st.markdown(prompt)
 
     records = read_sequences_from_input(prompt)
+    # fenced as text: plain markdown would merge the reply's lines into one
+    # paragraph and drop the column alignment of the top-matches table
     reply_parts = [
-        format_prediction(label, seq, model, references, gene_annotations)
+        "```text\n" + format_prediction(label, seq, model, references, gene_annotations) + "\n```"
         for label, seq in records
     ]
     reply = "\n\n---\n\n".join(reply_parts)

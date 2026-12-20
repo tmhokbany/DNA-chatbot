@@ -8,11 +8,13 @@ _VALID_BASES = set("ACGT")
 _IUPAC_AMBIGUITY = set("RYSWKMBDHVN")
 
 def clean_sequence(raw: str) -> str:
-    """Strip whitespace/digits/FASTA headers and uppercase a raw sequence string."""
+    """Strip whitespace/digits/FASTA headers and uppercase a raw sequence string.
+    RNA input (U instead of T) is converted to DNA, matching how NCBI stores
+    the RNA virus genomes in the reference set."""
     lines = [ln for ln in raw.strip().splitlines() if not ln.startswith(">")]
     text = "".join(lines)
     text = re.sub(r"[^A-Za-z]", "", text)
-    return text.upper()
+    return text.upper().replace("U", "T")
 
 def is_valid_dna(seq: str, max_ambiguous_fraction: float = 0.05) -> bool:
     """A sequence is usable if it's non-trivial length and mostly A/C/G/T."""

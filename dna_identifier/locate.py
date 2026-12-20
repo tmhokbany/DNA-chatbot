@@ -23,22 +23,27 @@ from Bio.Align import PairwiseAligner
 from .sequence_utils import reverse_complement
 
 SEED_K = 11
+# Alignment with traceback costs ~100ns per DP cell and a chunk costs roughly
+# chunk_len^2 cells, so smaller chunks keep long queries fast.
 CHUNK_LEN = 500
+# Fallback for queries too short or too divergent to share any seed: a full
+# (unseeded) alignment is still affordable below this many DP cells.
 FULL_ALIGN_MAX_CELLS = 2_500_000
+# If one strand has at least this many seeds and the other has under 10% as
+# many, the weaker strand is random seed noise and isn't worth aligning.
 STRAND_MIN_SEEDS = 20
-_MAX_SEED_OCCURRENCES = 20  
+_MAX_SEED_OCCURRENCES = 20  # ignore low-complexity / repeat k-mers
 
 @dataclass
 class LocationMatch:
-    ref_start: int  
-    ref_end: int  
+    ref_start: int  # 1-based, inclusive
+    ref_end: int  # 1-based, inclusive
     ref_length: int
-    strand: str  
-    percent_identity: float  
+    strand: str  # "+" or "-"
+    percent_identity: float  # identical columns / alignment columns (gaps included), like BLAST
     genes: list[str] = field(default_factory=list)
-    query_coverage: float = 100.0  
-    score: float = 0.0
-    aligned_columns: int = 0
+    query_coverage: float = 100.0  # % of the query covered by the alignment
+    score: float = 0.0  # alignment score; ranks competing references
 
 def _make_aligner() -> PairwiseAligner:
     aligner = PairwiseAligner()
@@ -54,8 +59,8 @@ _ALIGNER = _make_aligner()
 @dataclass
 class _Hit:
     score: float
-    ref_start: int  
-    ref_end: int  
+    ref_start: int  # 0-based, inclusive
+    ref_end: int  # 0-based, exclusive
     query_span: int
     matches: int
     columns: int
@@ -83,7 +88,7 @@ def _align_one(query: str, reference: str, offset: int = 0) -> _Hit | None:
     for (rs, re_), (qs, qe) in zip(ref_blocks, query_blocks):
         rs, re_, qs, qe = int(rs), int(re_), int(qs), int(qe)
         if prev_re is not None:
-            columns += (rs - prev_re) + (qs - prev_qe) 
+            columns += (rs - prev_re) + (qs - prev_qe)  # gap columns
         columns += re_ - rs
         matches += sum(1 for a, b in zip(reference[rs:re_], query[qs:qe]) if a == b)
         prev_re, prev_qe = re_, qe
@@ -132,7 +137,7 @@ def _align_windowed(query: str, reference: str, index: dict[str, list[int]]) -> 
     """Aligns the query in chunks, each against the reference window its seeds point to."""
     total = None
     n_chunks = -(-len(query) // CHUNK_LEN)
-    chunk_len = -(-len(query) // n_chunks) 
+    chunk_len = -(-len(query) // n_chunks)  # even chunks, no tiny leftover
     for start in range(0, len(query), chunk_len):
         chunk = query[start : start + chunk_len]
         if len(chunk) < SEED_K:
@@ -189,6 +194,7 @@ def locate(query: str, reference: str, genes: list[dict] | None = None) -> Locat
     if not candidates:
         return None
     if len(candidates) == 2 and rev.score == fwd.score:
+        # tie (e.g. palindromic query): trust the strand with more seed support
         hit, strand = (rev, "-") if rev_seeds > fwd_seeds else (fwd, "+")
     else:
         hit, strand = max(candidates, key=lambda c: c[0].score)
@@ -208,5 +214,4 @@ def locate(query: str, reference: str, genes: list[dict] | None = None) -> Locat
         genes=overlapping_genes,
         query_coverage=round(min(100.0, hit.query_span / len(query) * 100), 1),
         score=hit.score,
-        aligned_columns=hit.columns,
     )

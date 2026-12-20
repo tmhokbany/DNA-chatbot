@@ -61,7 +61,9 @@ There's only one reference sequence per organism, so `train_model.py`
 doesn't train directly on these 20 records. Instead
 `dna_identifier/augment.py` cuts each one into many randomized,
 mutated, strand-randomized read-length fragments (see README for why). The
-model is therefore only as good as this 20-organism, single-reference-each
-set, it will confidently misclassify anything outside it. 
+classifier is therefore only as good as this 20-organism, single-reference-each
+set. On its own it would confidently misclassify anything outside it, which
+is why the chatbot verifies every answer by aligning against these
+references and reports "related" or "no reliable match" when identity is low.
 
 It's a learning/demo project, not a diagnostic tool.
